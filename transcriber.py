@@ -9,6 +9,9 @@ import sys
 import whisper
 import yt_dlp
 from datetime import datetime
+from docx import Document
+from docx.shared import Pt, RGBColor
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 
 
 def is_youtube_url(text):
@@ -92,7 +95,48 @@ def save_transcript(result, title, output_file):
         f.write("[ 전체 텍스트 ]\n\n")
         f.write(result["text"].strip())
 
-    print(f"\n✅ 녹취록 저장 완료: {os.path.abspath(output_file)}")
+    print(f"✅ 텍스트 저장 완료: {os.path.abspath(output_file)}")
+
+
+def save_transcript_docx(result, title, output_file):
+    """녹취록을 Word(.docx) 파일로 저장"""
+    lang_names = {"ko": "한국어", "en": "영어", "ja": "일본어", "zh": "중국어"}
+    lang_display = lang_names.get(result.get("detected_language", ""), "알 수 없음")
+
+    doc = Document()
+
+    # 제목
+    heading = doc.add_heading(title, level=1)
+    heading.alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+    # 메타 정보
+    meta = doc.add_paragraph()
+    meta.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    run = meta.add_run(f"생성 일시: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}  |  감지 언어: {lang_display}")
+    run.font.size = Pt(10)
+    run.font.color.rgb = RGBColor(0x88, 0x88, 0x88)
+
+    doc.add_paragraph()  # 빈 줄
+
+    # 타임스탬프별 내용
+    heading2 = doc.add_heading("녹취록", level=2)
+    for segment in result["segments"]:
+        start = int(segment["start"])
+        minutes, seconds = divmod(start, 60)
+        timestamp = f"[{minutes:02d}:{seconds:02d}]"
+        p = doc.add_paragraph()
+        ts_run = p.add_run(timestamp + " ")
+        ts_run.font.bold = True
+        ts_run.font.color.rgb = RGBColor(0x00, 0x70, 0xC0)
+        p.add_run(segment["text"].strip())
+
+    # 전체 텍스트
+    doc.add_paragraph()
+    doc.add_heading("전체 텍스트", level=2)
+    doc.add_paragraph(result["text"].strip())
+
+    doc.save(output_file)
+    print(f"✅ Word 저장 완료:  {os.path.abspath(output_file)}")
 
 
 def main():
@@ -135,6 +179,7 @@ def main():
         # 음성 인식 및 저장
         result = transcribe_audio(audio_file)
         save_transcript(result, title, output_file)
+        save_transcript_docx(result, title, output_file.replace(".txt", ".docx"))
 
     finally:
         # 임시 파일 삭제
