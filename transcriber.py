@@ -42,21 +42,43 @@ def download_youtube_audio(url, output_dir="."):
     return audio_file, title
 
 
+def detect_language(model, audio_file):
+    """오디오 파일의 언어를 자동 감지"""
+    audio = whisper.load_audio(audio_file)
+    audio = whisper.pad_or_trim(audio)
+    mel = whisper.log_mel_spectrogram(audio).to(model.device)
+    _, probs = model.detect_language(mel)
+    detected = max(probs, key=probs.get)
+    confidence = probs[detected] * 100
+    lang_names = {"ko": "한국어", "en": "영어", "ja": "일본어", "zh": "중국어"}
+    lang_display = lang_names.get(detected, detected)
+    print(f"감지된 언어: {lang_display} (신뢰도 {confidence:.1f}%)")
+    return detected
+
+
 def transcribe_audio(audio_file, model_size="base"):
-    """Whisper로 음성 파일을 텍스트로 변환"""
+    """Whisper로 음성 파일을 텍스트로 변환 (언어 자동 감지)"""
     print(f"\nWhisper 모델 로딩 중... (첫 실행 시 다운로드 ~150MB)")
     model = whisper.load_model(model_size)
 
+    print("언어 감지 중...")
+    detected_lang = detect_language(model, audio_file)
+
     print("음성 인식 중... (파일 길이에 따라 수 분 소요될 수 있습니다)")
-    result = model.transcribe(audio_file, language="ko", verbose=False)
+    result = model.transcribe(audio_file, language=detected_lang, verbose=False)
+    result["detected_language"] = detected_lang
     return result
 
 
 def save_transcript(result, title, output_file):
     """녹취록을 파일로 저장"""
+    lang_names = {"ko": "한국어", "en": "영어", "ja": "일본어", "zh": "중국어"}
+    lang_display = lang_names.get(result.get("detected_language", ""), "알 수 없음")
+
     with open(output_file, "w", encoding="utf-8") as f:
         f.write(f"제목: {title}\n")
         f.write(f"생성 일시: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
+        f.write(f"감지 언어: {lang_display}\n")
         f.write("=" * 60 + "\n\n")
 
         # 타임스탬프 포함 전체 텍스트
