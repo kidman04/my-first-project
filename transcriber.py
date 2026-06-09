@@ -1,72 +1,124 @@
 """
-실시간 음성 녹취 프로그램
-마이크로 말하면 텍스트로 변환해서 파일로 저장합니다.
+음성 녹취록 생성 프로그램
+- YouTube 링크 또는 영상/음성 파일을 텍스트로 변환합니다.
+- 사용법: python transcriber.py
 """
 
-import speech_recognition as sr
-from datetime import datetime
 import os
+import sys
+import whisper
+import yt_dlp
+from datetime import datetime
 
 
-def get_output_filename():
-    """녹취록 파일명을 날짜/시간 기반으로 생성"""
-    now = datetime.now().strftime("%Y%m%d_%H%M%S")
-    return f"녹취록_{now}.txt"
+def is_youtube_url(text):
+    """YouTube URL 여부 확인"""
+    return "youtube.com" in text or "youtu.be" in text
 
 
-def transcribe(output_file):
-    """마이크 입력을 텍스트로 변환하여 파일에 저장"""
-    recognizer = sr.Recognizer()
-    mic = sr.Microphone()
+def download_youtube_audio(url, output_dir="."):
+    """YouTube 영상에서 오디오 추출"""
+    print(f"\nYouTube 오디오 다운로드 중...")
+    output_path = os.path.join(output_dir, "temp_audio.%(ext)s")
 
-    print("=" * 50)
-    print("  실시간 음성 녹취 프로그램")
-    print("=" * 50)
-    print(f"저장 파일: {output_file}")
-    print("말씀하시면 자동으로 텍스트로 변환됩니다.")
-    print("종료하려면 Ctrl+C 를 누르세요.")
-    print("=" * 50)
+    ydl_opts = {
+        "format": "bestaudio/best",
+        "outtmpl": output_path,
+        "postprocessors": [{
+            "key": "FFmpegExtractAudio",
+            "preferredcodec": "mp3",
+            "preferredquality": "192",
+        }],
+        "quiet": True,
+        "no_warnings": True,
+    }
 
-    # 주변 소음에 맞게 마이크 감도 조정
-    print("\n마이크 감도 조정 중... 잠시 기다려 주세요.")
-    with mic as source:
-        recognizer.adjust_for_ambient_noise(source, duration=2)
-    print("준비 완료! 말씀하세요.\n")
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        info = ydl.extract_info(url, download=True)
+        title = info.get("title", "알 수 없는 제목")
+        print(f"제목: {title}")
 
+    audio_file = os.path.join(output_dir, "temp_audio.mp3")
+    return audio_file, title
+
+
+def transcribe_audio(audio_file, model_size="base"):
+    """Whisper로 음성 파일을 텍스트로 변환"""
+    print(f"\nWhisper 모델 로딩 중... (첫 실행 시 다운로드 ~150MB)")
+    model = whisper.load_model(model_size)
+
+    print("음성 인식 중... (파일 길이에 따라 수 분 소요될 수 있습니다)")
+    result = model.transcribe(audio_file, language="ko", verbose=False)
+    return result
+
+
+def save_transcript(result, title, output_file):
+    """녹취록을 파일로 저장"""
     with open(output_file, "w", encoding="utf-8") as f:
-        f.write(f"녹취 시작: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
-        f.write("=" * 50 + "\n\n")
+        f.write(f"제목: {title}\n")
+        f.write(f"생성 일시: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
+        f.write("=" * 60 + "\n\n")
 
-        while True:
-            try:
-                with mic as source:
-                    print("듣는 중...", end=" ", flush=True)
-                    audio = recognizer.listen(source, timeout=5, phrase_time_limit=30)
+        # 타임스탬프 포함 전체 텍스트
+        for segment in result["segments"]:
+            start = int(segment["start"])
+            minutes, seconds = divmod(start, 60)
+            timestamp = f"[{minutes:02d}:{seconds:02d}]"
+            f.write(f"{timestamp} {segment['text'].strip()}\n")
 
-                print("변환 중...", end=" ", flush=True)
-                text = recognizer.recognize_google(audio, language="ko-KR")
+        f.write("\n" + "=" * 60 + "\n")
+        f.write("[ 전체 텍스트 ]\n\n")
+        f.write(result["text"].strip())
 
-                timestamp = datetime.now().strftime("%H:%M:%S")
-                line = f"[{timestamp}] {text}"
+    print(f"\n✅ 녹취록 저장 완료: {os.path.abspath(output_file)}")
 
-                print(f"\n✅ {line}")
-                f.write(line + "\n")
-                f.flush()  # 바로 파일에 저장
 
-            except sr.WaitTimeoutError:
-                print("(소리 없음)")
-            except sr.UnknownValueError:
-                print("(인식 불가)")
-            except sr.RequestError as e:
-                print(f"\n⚠️  인터넷 연결을 확인하세요: {e}")
-            except KeyboardInterrupt:
-                print("\n\n녹취를 종료합니다.")
-                f.write(f"\n\n녹취 종료: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
-                break
+def main():
+    print("=" * 60)
+    print("  음성 녹취록 생성 프로그램")
+    print("=" * 60)
+    print("YouTube 링크 또는 파일 경로를 입력하세요.")
+    print("(예: https://youtube.com/watch?v=... 또는 C:/meeting.mp4)")
+    print()
 
-    print(f"\n녹취록이 저장되었습니다: {os.path.abspath(output_file)}")
+    user_input = input("입력: ").strip()
+
+    if not user_input:
+        print("입력값이 없습니다. 프로그램을 종료합니다.")
+        sys.exit(1)
+
+    title = ""
+    audio_file = ""
+    temp_file = False
+
+    try:
+        if is_youtube_url(user_input):
+            # YouTube 링크 처리
+            audio_file, title = download_youtube_audio(user_input)
+            temp_file = True
+        else:
+            # 로컬 파일 처리
+            if not os.path.exists(user_input):
+                print(f"❌ 파일을 찾을 수 없습니다: {user_input}")
+                sys.exit(1)
+            audio_file = user_input
+            title = os.path.splitext(os.path.basename(user_input))[0]
+            print(f"\n파일 확인: {title}")
+
+        # 출력 파일명 생성
+        safe_title = "".join(c for c in title if c.isalnum() or c in " _-")[:30].strip()
+        now = datetime.now().strftime("%Y%m%d_%H%M%S")
+        output_file = f"녹취록_{safe_title}_{now}.txt"
+
+        # 음성 인식 및 저장
+        result = transcribe_audio(audio_file)
+        save_transcript(result, title, output_file)
+
+    finally:
+        # 임시 파일 삭제
+        if temp_file and os.path.exists(audio_file):
+            os.remove(audio_file)
 
 
 if __name__ == "__main__":
-    output_file = get_output_filename()
-    transcribe(output_file)
+    main()
